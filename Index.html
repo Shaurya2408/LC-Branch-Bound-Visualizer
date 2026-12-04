@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Least Cost (LC) Branch & Bound - Interactive Visualizer</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; }
+    header { background: #020617; padding: 12px 24px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+    header h1 { margin: 0; font-size: 1.2rem; color: var(--accent); }
+    .container { display: grid; grid-template-columns: 360px 1fr; flex: 1; overflow: hidden; }
+    .sidebar { background: var(--panel); padding: 16px; border-right: 1px solid #334155; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 12px; }
+    .card h3 { margin: 0 0 8px 0; font-size: 0.92rem; color: var(--accent); text-transform: uppercase; letter-spacing: 0.5px; }
+    table.matrix { width: 100%; border-collapse: collapse; text-align: center; font-size: 0.85rem; }
+    table.matrix th, table.matrix td { border: 1px solid #334155; padding: 4px; }
+    table.matrix input { width: 46px; background: #1e293b; color: #fff; border: 1px solid #475569; border-radius: 4px; text-align: center; padding: 3px; }
+    .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+    button { background: #2563eb; color: white; border: none; padding: 8px 12px; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.82rem; flex: 1; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #475569; }
+    button.secondary:hover { background: #334155; }
+    .main-area { display: flex; flex-direction: column; overflow: hidden; }
+    .status-bar { background: #1e293b; padding: 12px 20px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .step-explanation { font-size: 0.95rem; line-height: 1.4; color: #e2e8f0; }
+    .badges { display: flex; gap: 12px; font-weight: bold; font-size: 0.88rem; white-space: nowrap; }
+    .badge { padding: 6px 10px; border-radius: 6px; background: #0f172a; border: 1px solid #475569; }
+    canvas { flex: 1; width: 100%; background: #0f172a; }
+    .pq-list { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .pq-item { background: #1e293b; border: 1px solid var(--accent); padding: 4px 8px; border-radius: 4px; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Least Cost (LC) Branch & Bound — Step-by-Step TSP Visualizer</h1>
+    <div style="font-size: 0.85rem; color: var(--muted);">Interactive Algorithm Demonstration</div>
+  </header>
+
+  <div class="container">
+    <div class="sidebar">
+      <div class="card">
+        <h3>1. Editable 4x4 Cost Matrix</h3>
+        <table class="matrix" id="inputMatrix"></table>
+        <div class="btn-row" style="margin-top: 10px;">
+          <button onclick="solveAndReset()">Apply & Solve</button>
+          <button class="secondary" onclick="randomizeMatrix()">Randomize</button>
+          <button class="secondary" onclick="loadDefault()">Report Example</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>2. Playback Controls</h3>
+        <div class="btn-row">
+          <button class="secondary" onclick="prevStep()">◀ Prev</button>
+          <button id="playBtn" onclick="togglePlay()">▶ Auto Play</button>
+          <button onclick="nextStep()">Next ▶</button>
+        </div>
+        <div style="margin-top:10px; font-size:0.82rem; color:var(--muted);">
+          Step <span id="stepIdx">0</span> / <span id="stepTotal">0</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>3. Current Node Reduced Matrix</h3>
+        <div id="reducedMatrixView"></div>
+      </div>
+
+      <div class="card">
+        <h3>4. Min-Priority Queue (Live Nodes)</h3>
+        <div id="pqContainer" class="pq-list"></div>
+      </div>
+    </div>
+
+    <div class="main-area">
+      <div class="status-bar">
+        <div class="step-explanation" id="stepText">Click "Next" to step through LC Branch & Bound.</div>
+        <div class="badges">
+          <div class="badge" style="border-color: var(--amber);">Upper Bound U: <span id="ubVal">∞</span></div>
+          <div class="badge" style="border-color: var(--green);">Best Tour: <span id="bestTour">-</span></div>
+        </div>
+      </div>
+      <canvas id="treeCanvas"></canvas>
+    </div>
+  </div>
+
+<script>
+const INF = 999999;
+let baseMatrix = [
+  [INF, 10, 15, 20],
+  [5, INF, 9, 10],
+  [6, 12, INF, 8],
+  [8, 8, 9, INF]
+];
+
+let frames = [];
+let currentFrame = 0;
+let timer = null;
+
+function renderInputTable() {
+  const tbl = document.getElementById('inputMatrix');
+  let html = '<tr><th></th><th>C1</th><th>C2</th><th>C3</th><th>C4</th></tr>';
+  for (let i = 0; i < 4; i++) {
+    html += `<tr><th>C${i+1}</th>`;
+    for (let j = 0; j < 4; j++) {
+      if (i === j) html += `<td>∞</td>`;
+      else html += `<td><input id="m_${i}_${j}" type="number" min="1" max="99" value="${baseMatrix[i][j]}"></td>`;
+    }
+    html += `</tr>`;
+  }
+  tbl.innerHTML = html;
+}
+
+function readInputMatrix() {
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      if (i !== j) {
+        const v = parseInt(document.getElementById(`m_${i}_${j}`).value, 10);
+        baseMatrix[i][j] = isNaN(v) ? 10 : v;
+      } else baseMatrix[i][j] = INF;
+    }
+  }
+}
+
+function cloneMat(m) { return m.map(r => [...r]); }
+
+function reduceMatrix(mat) {
+  let m = cloneMat(mat);
+  let cost = 0;
+  for (let i = 0; i < 4; i++) {
+    let rMin = Math.min(...m[i]);
+    if (rMin < INF && rMin > 0) {
+      cost += rMin;
+      for (let j = 0; j < 4; j++) if (m[i][j] < INF) m[i][j] -= rMin;
+    }
+  }
+  for (let j = 0; j < 4; j++) {
+    let cMin = INF;
+    for (let i = 0; i < 4; i++) if (m[i][j] < cMin) cMin = m[i][j];
+    if (cMin < INF && cMin > 0) {
+      cost += cMin;
+      for (let i = 0; i < 4; i++) if (m[i][j] < INF) m[i][j] -= cMin;
+    }
+  }
+  return { matrix: m, cost };
+}
+
+function generateSteps() {
+  frames = [];
+  let nodes = [];
+  let nodeId = 1;
+  let red0 = reduceMatrix(baseMatrix);
+  let root = {
+    id: nodeId++, parent: null, path: [0], matrix: red0.matrix,
+    bound: red0.cost, status: 'live', edgeLabel: 'Root'
+  };
+  nodes.push(root);
+  let pq = [root];
+  let U = INF;
+  let bestPath = null;
+
+  const snap = (msg, activeNode) => {
+    frames.push({
+      msg,
+      U: U === INF ? '∞' : U,
+      bestPath: bestPath ? bestPath.map(x => x+1).join('→') : '-',
+      activeMatrix: activeNode ? cloneMat(activeNode.matrix) : cloneMat(root.matrix),
+      pq: pq.map(n => ({ id: n.id, path: n.path.map(x=>x+1).join('→'), bound: n.bound })),
+      nodes: JSON.parse(JSON.stringify(nodes))
+    });
+  };
+
+  snap(`Step 1: Reduced initial matrix. Root Node 1 has Lower Bound ĉ(1) = ${root.bound}. Inserted into Min-PQ.`, root);
+
+  while (pq.length > 0) {
+    pq.sort((a, b) => a.bound - b.bound || a.id - b.id);
+    let curr = pq.shift();
+    let currRef = nodes.find(n => n.id === curr.id);
+
+    if (curr.bound >= U) {
+      currRef.status = 'pruned';
+      snap(`Pruned Node ${curr.id} (Path ${curr.path.map(x=>x+1).join('→')}): Lower bound ĉ = ${curr.bound} ≥ Upper Bound U = ${U}.`, currRef);
+      continue;
+    }
+
+    currRef.status = 'expanded';
+    if (curr.path.length === 4) {
+      U = curr.bound;
+      bestPath = [...curr.path, 0];
+      currRef.status = 'optimal';
+      snap(`Reached Feasible Leaf Node ${curr.id}! Tour ${bestPath.map(x=>x+1).join('→')} achieves cost ${U}. Updated Upper Bound U = ${U}.`, currRef);
+      continue;
+    }
+
+    snap(`Extracted E-Node ${curr.id} (Path ${curr.path.map(x=>x+1).join('→')}) with minimum bound ĉ = ${curr.bound} from Priority Queue. Expanding children...`, currRef);
+
+    let u = curr.path[curr.path.length - 1];
+    for (let v = 0; v < 4; v++) {
+      if (!curr.path.includes(v) && curr.matrix[u][v] < INF) {
+        let mCopy = cloneMat(curr.matrix);
+        for (let k = 0; k < 4; k++) { mCopy[u][k] = INF; mCopy[k][v] = INF; }
+        mCopy[v][0] = INF;
+        let redChild = reduceMatrix(mCopy);
+        let childBound = curr.bound + curr.matrix[u][v] + redChild.cost;
+        let childNode = {
+          id: nodeId++, parent: curr.id, path: [...curr.path, v],
+          matrix: redChild.matrix, bound: childBound,
+          status: childBound >= U ? 'pruned' : 'live',
+          edgeLabel: `${u+1}→${v+1}`
+        };
+        nodes.push(childNode);
+        if (childBound < U) {
+          pq.push(childNode);
+          snap(`Generated Child Node ${childNode.id} (Edge ${u+1}→${v+1}): ĉ(${curr.id})[${curr.bound}] + M(${u+1},${v+1})[${curr.matrix[u][v]}] + Φ[${redChild.cost}] = ${childBound}. Pushed to PQ.`, childNode);
+        } else {
+          snap(`Generated Child Node ${childNode.id} (Edge ${u+1}→${v+1}) with ĉ = ${childBound} ≥ U (${U}). Immediately pruned!`, childNode);
+        }
+      }
+    }
+  }
+  snap(`Search Complete! Optimal Tour: ${bestPath.map(x=>x+1).join('→')} with Minimum Cost U = ${U}.`, nodes.find(n => n.status === 'optimal'));
+}
+
+function renderFrame() {
+  const f = frames[currentFrame];
+  document.getElementById('stepIdx').innerText = currentFrame + 1;
+  document.getElementById('stepTotal').innerText = frames.length;
+  document.getElementById('stepText').innerText = f.msg;
+  document.getElementById('ubVal').innerText = f.U;
+  document.getElementById('bestTour').innerText = f.bestPath;
+
+  let mHtml = '<table class="matrix"><tr><th></th><th>C1</th><th>C2</th><th>C3</th><th>C4</th></tr>';
+  for (let i = 0; i < 4; i++) {
+    mHtml += `<tr><th>C${i+1}</th>`;
+    for (let j = 0; j < 4; j++) {
+      let val = f.activeMatrix[i][j] >= INF ? '∞' : f.activeMatrix[i][j];
+      mHtml += `<td>${val}</td>`;
+    }
+    mHtml += '</tr>';
+  }
+  mHtml += '</table>';
+  document.getElementById('reducedMatrixView').innerHTML = mHtml;
+
+  const pqDiv = document.getElementById('pqContainer');
+  pqDiv.innerHTML = f.pq.length === 0 ? '<span style="color:#64748b;font-size:0.8rem;">Empty</span>' :
+    f.pq.map(item => `<div class="pq-item">N${item.id} (${item.path}) : <b>ĉ=${item.bound}</b></div>`).join('');
+
+  drawTree(f.nodes);
+}
+
+function drawTree(nodes) {
+  const canvas = document.getElementById('treeCanvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width = canvas.clientWidth;
+  canvas.height = canvas.clientHeight;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const levels = [[], [], [], []];
+  nodes.forEach(n => levels[n.path.length - 1].push(n));
+
+  const coords = {};
+  levels.forEach((lvl, depth) => {
+    const y = 65 + depth * ((canvas.height - 130) / 3);
+    lvl.forEach((n, idx) => {
+      const x = ((idx + 1) / (lvl.length + 1)) * canvas.width;
+      coords[n.id] = { x, y };
+    });
+  });
+
+  // Draw edges
+  nodes.forEach(n => {
+    if (n.parent && coords[n.parent]) {
+      const p = coords[n.parent];
+      const c = coords[n.id];
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y + 22);
+      ctx.lineTo(c.x, c.y - 22);
+      ctx.strokeStyle = n.status === 'pruned' ? '#ef4444' : '#64748b';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const mx = (p.x + c.x) / 2;
+      const my = (p.y + c.y) / 2;
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '11px sans-serif';
+      ctx.fillText(n.edgeLabel, mx + 6, my);
+    }
+  });
+
+  // Draw nodes
+  nodes.forEach(n => {
+    const { x, y } = coords[n.id];
+    ctx.beginPath();
+    ctx.arc(x, y, 22, 0, Math.PI * 2);
+    if (n.status === 'optimal') ctx.fillStyle = '#15803d';
+    else if (n.status === 'expanded') ctx.fillStyle = '#1d4ed8';
+    else if (n.status === 'pruned') ctx.fillStyle = '#991b1b';
+    else ctx.fillStyle = '#334155';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = n.status === 'optimal' ? '#4ade80' : (n.status === 'pruned' ? '#f87171' : '#38bdf8');
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(`N${n.id}`, x, y + 4);
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.fillText(`ĉ=${n.bound}`, x, y - 28);
+  });
+}
+
+function solveAndReset() {
+  stopPlay();
+  readInputMatrix();
+  generateSteps();
+  currentFrame = 0;
+  renderFrame();
+}
+
+function nextStep() {
+  if (currentFrame < frames.length - 1) { currentFrame++; renderFrame(); }
+  else stopPlay();
+}
+
+function prevStep() {
+  if (currentFrame > 0) { currentFrame--; renderFrame(); }
+}
+
+function togglePlay() {
+  if (timer) stopPlay();
+  else {
+    document.getElementById('playBtn').innerText = '⏸ Pause';
+    timer = setInterval(nextStep, 1200);
+  }
+}
+
+function stopPlay() {
+  if (timer) clearInterval(timer);
+  timer = null;
+  document.getElementById('playBtn').innerText = '▶ Auto Play';
+}
+
+function randomizeMatrix() {
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j < 4; j++) {
+      if (i !== j) baseMatrix[i][j] = Math.floor(Math.random() * 20) + 4;
+    }
+  }
+  renderInputTable();
+  solveAndReset();
+}
+
+function loadDefault() {
+  baseMatrix = [
+    [INF, 10, 15, 20],
+    [5, INF, 9, 10],
+    [6, 12, INF, 8],
+    [8, 8, 9, INF]
+  ];
+  renderInputTable();
+  solveAndReset();
+}
+
+window.addEventListener('resize', () => renderFrame());
+renderInputTable();
+solveAndReset();
+</script>
+</body>
+</html>
